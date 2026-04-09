@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PresbaEngineer.Analysis\PresbaEngineer.Analysis.csproj" />
+    <ProjectReference Include="..\PresbaEngineer.Telemetry\PresbaEngineer.Telemetry.csproj" />
+  </ItemGroup>
+</Project>
