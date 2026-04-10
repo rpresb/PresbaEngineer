@@ -11,7 +11,6 @@ TestResults/
 *.sln.docstates
 
 # Temporary / local tooling outputs
-artifacts/
 _temp_reflect/
 .tmpduckinspect/
 
