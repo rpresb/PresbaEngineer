@@ -32,6 +32,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _recommendationContext = "Context: waiting for completed laps to classify tire phase and stability trend.";
     private string _liveSetup = "Setup: --";
     private string _liveUpdated = "Waiting for live samples...";
+    private string _engineerFuel = "Fuel: --";
+    private string _engineerPit = "Pit: --";
+    private string _engineerTire = "Tires: --";
+    private string _engineerPace = "Pace: --";
+    private string _engineerTraffic = "Traffic: --";
+    private string _engineerPerformance = "Performance: --";
+    private string _engineerStrategy = "Strategy: --";
+    private bool _isSettingsVisible;
+    private bool _showMainWidget = true;
+    private bool _showEngineerWidget = true;
+    private bool _isClickThroughEnabled;
     private DateTime _lastSetupReadUtc = DateTime.MinValue;
     private DateTime _lastPlayerStateLogUtc = DateTime.MinValue;
     private DateTime _lastDuckDbFallbackLogUtc = DateTime.MinValue;
@@ -43,12 +54,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isLmuRunningCached;
     private CarAdjustments? _latestCurrentAdjustments;
     private CarAdjustments? _latestDuckDbAdjustments;
+    private double? _trackedLapStartFuel;
+    private int _trackedFuelLapNumber = -1;
+    private readonly Queue<double> _fuelBurnPerLap = new();
     private int _lastResolvedPlayerId;
     private readonly SetupDataMode _setupDataMode = GetSetupDataMode();
     private readonly List<LapSnapshot> _laps = [];
     private readonly CancellationTokenSource _cts = new();
     private readonly Dictionary<AdjustmentKind, int> _acknowledgedAtLap = new();
     private const int AcknowledgmentCooldownLaps = 2;
+    private const int FuelBurnWindowSize = 5;
 
     public string SourceLabel
     {
@@ -218,6 +233,171 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    public string EngineerFuel
+    {
+        get => _engineerFuel;
+        private set
+        {
+            if (_engineerFuel == value)
+            {
+                return;
+            }
+
+            _engineerFuel = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string EngineerPit
+    {
+        get => _engineerPit;
+        private set
+        {
+            if (_engineerPit == value)
+            {
+                return;
+            }
+
+            _engineerPit = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string EngineerTire
+    {
+        get => _engineerTire;
+        private set
+        {
+            if (_engineerTire == value)
+            {
+                return;
+            }
+
+            _engineerTire = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string EngineerPace
+    {
+        get => _engineerPace;
+        private set
+        {
+            if (_engineerPace == value)
+            {
+                return;
+            }
+
+            _engineerPace = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string EngineerTraffic
+    {
+        get => _engineerTraffic;
+        private set
+        {
+            if (_engineerTraffic == value)
+            {
+                return;
+            }
+
+            _engineerTraffic = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string EngineerPerformance
+    {
+        get => _engineerPerformance;
+        private set
+        {
+            if (_engineerPerformance == value)
+            {
+                return;
+            }
+
+            _engineerPerformance = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string EngineerStrategy
+    {
+        get => _engineerStrategy;
+        private set
+        {
+            if (_engineerStrategy == value)
+            {
+                return;
+            }
+
+            _engineerStrategy = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool IsSettingsVisible
+    {
+        get => _isSettingsVisible;
+        set
+        {
+            if (_isSettingsVisible == value)
+            {
+                return;
+            }
+
+            _isSettingsVisible = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ShowMainWidget
+    {
+        get => _showMainWidget;
+        set
+        {
+            if (_showMainWidget == value)
+            {
+                return;
+            }
+
+            _showMainWidget = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ShowEngineerWidget
+    {
+        get => _showEngineerWidget;
+        set
+        {
+            if (_showEngineerWidget == value)
+            {
+                return;
+            }
+
+            _showEngineerWidget = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool IsClickThroughEnabled
+    {
+        get => _isClickThroughEnabled;
+        set
+        {
+            if (_isClickThroughEnabled == value)
+            {
+                return;
+            }
+
+            _isClickThroughEnabled = value;
+            OnPropertyChanged();
+        }
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public MainViewModel()
@@ -297,6 +477,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
                         LiveGear = "--";
                         LivePedals = "THR --% | BRK --%";
                         LiveDriver = "Driver: --";
+                        EngineerFuel = "Fuel: --";
+                        EngineerPit = "Pit: --";
+                        EngineerTire = "Tires: waiting for stint data";
+                        EngineerPace = "Pace: --";
+                        EngineerTraffic = "Traffic: --";
+                        EngineerPerformance = "Performance: --";
+                        EngineerStrategy = "Strategy: waiting for live data";
                         LiveSetup = "Setup: --";
                         LiveUpdated = "LMU not running";
                     });
@@ -340,6 +527,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                         LiveDriver = string.IsNullOrWhiteSpace(expectedPlayer)
                             ? "Driver: waiting for player car"
                             : $"Driver: waiting for {expectedPlayer}";
+                        EngineerTraffic = "Traffic: waiting for player car mapping";
+                        EngineerStrategy = "Strategy: hold current settings until player mapping stabilizes";
                         LiveUpdated = playerPresence switch
                         {
                             PlayerPresence.ListedInactive => "Player listed but inactive (garage/pits), waiting for active telemetry",
@@ -375,6 +564,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 var gear = playerTelemetry.Gear;
                 var throttle = NormalizePedalPercent(playerTelemetry.FilteredThrottle);
                 var brake = NormalizePedalPercent(playerTelemetry.FilteredBrake);
+                var fuelLiters = Math.Max(0, playerTelemetry.Fuel);
+                UpdateFuelModel(playerTelemetry.LapNumber, fuelLiters);
+                var averageBurn = _fuelBurnPerLap.Count > 0 ? _fuelBurnPerLap.Average() : 0;
+                var lapsRemaining = averageBurn > 0.05 ? fuelLiters / averageBurn : 0;
+                var predictedPitLap = averageBurn > 0.05 ? playerTelemetry.LapNumber + (int)Math.Floor(lapsRemaining) : 0;
+                var trafficSummary = BuildTrafficSummary(scoring.Value, playerScoring);
+                var paceSummary = BuildPaceSummary(_laps);
+                var performanceSummary = BuildPerformanceSummary(_laps);
+                var phaseSummary = BuildPhaseSummary(_laps.Count);
+                var strategySummary = BuildStrategySummary(lapsRemaining, _laps.Count);
                 var sharedFallbackAdjustments = BuildAdjustmentsFromSharedMemory(playerTelemetry, SafeReadElectronics(memoryReader));
 
                 // Push high-frequency live motion updates first so UI feels real-time.
@@ -393,6 +592,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
                     {
                         LiveDriver += " (activity match)";
                     }
+                    EngineerFuel = averageBurn > 0.05
+                        ? $"Fuel: {fuelLiters:0.0}L | burn {averageBurn:0.00}L/lap"
+                        : $"Fuel: {fuelLiters:0.0}L | burn model learning";
+                    EngineerPit = averageBurn > 0.05
+                        ? $"Pit: around lap {predictedPitLap} ({lapsRemaining:0.0} laps left)"
+                        : "Pit: need 2 clean laps to estimate window";
+                    EngineerTire = $"Tires: {phaseSummary}";
+                    EngineerPace = $"Pace: {paceSummary}";
+                    EngineerTraffic = $"Traffic: {trafficSummary}";
+                    EngineerPerformance = $"Performance: {performanceSummary}";
+                    EngineerStrategy = $"Strategy: {strategySummary}";
                     LiveUpdated = $"Live sample: {DateTime.Now:HH:mm:ss}";
                 });
 
@@ -579,6 +789,128 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public void ToggleLogView()
     {
         IsLogVisible = !IsLogVisible;
+    }
+
+    public void ToggleSettingsView()
+    {
+        IsSettingsVisible = !IsSettingsVisible;
+    }
+
+    private void UpdateFuelModel(int lapNumber, double fuelLiters)
+    {
+        if (_trackedFuelLapNumber < 0)
+        {
+            _trackedFuelLapNumber = lapNumber;
+            _trackedLapStartFuel = fuelLiters;
+            return;
+        }
+
+        if (lapNumber <= _trackedFuelLapNumber)
+        {
+            return;
+        }
+
+        if (_trackedLapStartFuel.HasValue)
+        {
+            var burn = _trackedLapStartFuel.Value - fuelLiters;
+            if (burn > 0.05 && burn < 15)
+            {
+                _fuelBurnPerLap.Enqueue(burn);
+                while (_fuelBurnPerLap.Count > FuelBurnWindowSize)
+                {
+                    _fuelBurnPerLap.Dequeue();
+                }
+            }
+        }
+
+        _trackedFuelLapNumber = lapNumber;
+        _trackedLapStartFuel = fuelLiters;
+    }
+
+    private static string BuildPhaseSummary(int lapCount)
+    {
+        if (lapCount <= 3)
+        {
+            return "Cold phase, extra electronic support active";
+        }
+
+        if (lapCount >= 18)
+        {
+            return "Worn phase, stability and tire-life bias active";
+        }
+
+        return "Stable phase, pace-biased with controlled risk";
+    }
+
+    private static string BuildPaceSummary(IReadOnlyList<LapSnapshot> laps)
+    {
+        if (laps.Count == 0)
+        {
+            return "waiting for completed laps";
+        }
+
+        var best = laps.Min(l => l.LapTime);
+        var last = laps[^1].LapTime;
+        var rolling = TimeSpan.FromSeconds(laps.TakeLast(Math.Min(3, laps.Count)).Average(l => l.LapTime.TotalSeconds));
+        var delta = last - best;
+        return $"last {last:mm\\:ss\\.fff}, avg3 {rolling:mm\\:ss\\.fff}, +{delta.TotalSeconds:0.000}s to best";
+    }
+
+    private static string BuildPerformanceSummary(IReadOnlyList<LapSnapshot> laps)
+    {
+        if (laps.Count == 0)
+        {
+            return "waiting for lockup and traction samples";
+        }
+
+        var recent = laps.TakeLast(Math.Min(3, laps.Count)).ToArray();
+        var front = recent.Average(l => l.FrontLockups);
+        var rear = recent.Average(l => l.RearLockups);
+        var spin = recent.Average(l => l.ExitWheelspinEvents);
+        var abs = recent.Average(l => l.AbsInterventions);
+        return $"F/R lock {front:0.0}/{rear:0.0}, wheelspin {spin:0.0}, ABS {abs:0.0}";
+    }
+
+    private static string BuildTrafficSummary(Scoring scoring, VehicleScoring player)
+    {
+        if (player.Place <= 0)
+        {
+            return "place unavailable";
+        }
+
+        var aheadGap = player.TimeBehindNext;
+        var behind = scoring.Vehicles
+            .Where(IsScoringVehicleCandidate)
+            .FirstOrDefault(vehicle => vehicle.Place == player.Place + 1);
+        var behindGap = IsScoringVehicleCandidate(behind) ? behind.TimeBehindNext : -1;
+
+        if (behindGap >= 0)
+        {
+            return $"P{player.Place}, ahead {aheadGap:0.00}s, behind {behindGap:0.00}s";
+        }
+
+        return $"P{player.Place}, ahead {aheadGap:0.00}s";
+    }
+
+    private static string BuildStrategySummary(double lapsRemaining, int lapCount)
+    {
+        var phase = lapCount <= 3 ? "cold" : lapCount >= 18 ? "worn" : "stable";
+        if (lapsRemaining <= 0)
+        {
+            return $"collecting fuel model, {phase} tire context active";
+        }
+
+        if (lapsRemaining < 3)
+        {
+            return $"pit soon, {phase} tire context active";
+        }
+
+        if (lapsRemaining < 8)
+        {
+            return $"prepare pit window, {phase} tire context active";
+        }
+
+        return $"stint can continue, {phase} tire context active";
     }
 
     private async Task UpdateSessionPlayersAsync(Scoring scoring, RF2Telemetry telemetry, int selectedId, string expectedPlayer)

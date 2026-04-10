@@ -3,35 +3,30 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:primitives="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework"
         mc:Ignorable="d"
         Title="PresbaEngineer Overlay"
-    Width="760"
-    Height="330"
-    MinWidth="620"
-    MinHeight="240"
+        Width="1280"
+        Height="720"
         WindowStartupLocation="Manual"
-        ShowInTaskbar="True"
+        ShowInTaskbar="False"
         WindowStyle="None"
         ResizeMode="NoResize"
         Topmost="True"
         AllowsTransparency="True"
         Background="Transparent">
     <Window.Resources>
-        <Style TargetType="{x:Type primitives:Thumb}">
-            <Setter Property="OverridesDefaultStyle" Value="True" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type primitives:Thumb}">
-                        <Border Background="Transparent" />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
     </Window.Resources>
-    <Grid>
-        <Border Margin="5"
+    <Canvas Name="OverlayCanvas"
+            Background="Transparent"
+            MouseMove="OverlayCanvas_MouseMove"
+            MouseLeftButtonUp="OverlayCanvas_MouseLeftButtonUp">
+
+        <Border Name="MainWidget"
+                Canvas.Left="30"
+                Canvas.Top="30"
+                Width="820"
+                Visibility="{Binding ShowMainWidget, Converter={StaticResource BoolToVis}}"
                 Padding="5"
                 Background="#E6222529"
                 BorderBrush="#FF3B3F45"
@@ -48,12 +43,13 @@
 
                 <Grid Grid.Row="0"
                       Height="24"
-                      Background="#FF2E3238"
-                      MouseLeftButtonDown="Window_MouseLeftButtonDown">
+                                            Background="#FF2E3238"
+                                            MouseLeftButtonDown="Widget_MouseLeftButtonDown">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
@@ -90,10 +86,21 @@
                             Background="#FF3B4048"
                             Foreground="#FFF1F1F1"
                             BorderBrush="#FF4C5158"
+                            Content="SET"
+                            Click="ToggleSettingsButton_Click" />
+
+                        <Button Grid.Column="3"
+                            Margin="0,2,4,2"
+                            Padding="9,0"
+                            FontFamily="Consolas"
+                            FontSize="10"
+                            Background="#FF3B4048"
+                            Foreground="#FFF1F1F1"
+                            BorderBrush="#FF4C5158"
                             Content="LOG"
                             Click="ToggleLogButton_Click" />
 
-                    <Button Grid.Column="3"
+                        <Button Grid.Column="4"
                             Margin="0,2,3,2"
                             Padding="8,0"
                             FontFamily="Consolas"
@@ -390,66 +397,52 @@
             </Grid>
         </Border>
 
-        <primitives:Thumb Tag="L"
-                  Width="6"
-                  Margin="0,12,0,12"
-                          HorizontalAlignment="Left"
-                          VerticalAlignment="Stretch"
-                          Cursor="SizeWE"
-                          DragDelta="ResizeThumb_DragDelta" />
-        <primitives:Thumb Tag="R"
-                  Width="6"
-                  Margin="0,12,0,12"
-                          HorizontalAlignment="Right"
-                          VerticalAlignment="Stretch"
-                          Cursor="SizeWE"
-                          DragDelta="ResizeThumb_DragDelta" />
-        <primitives:Thumb Tag="T"
-                  Height="6"
-                  Margin="12,0,12,0"
-                          HorizontalAlignment="Stretch"
-                          VerticalAlignment="Top"
-                          Cursor="SizeNS"
-                          DragDelta="ResizeThumb_DragDelta" />
-        <primitives:Thumb Tag="B"
-                  Height="6"
-                  Margin="12,0,12,0"
-                          HorizontalAlignment="Stretch"
-                          VerticalAlignment="Bottom"
-                          Cursor="SizeNS"
-                          DragDelta="ResizeThumb_DragDelta" />
+        <Border Name="EngineerWidget"
+                Canvas.Left="870"
+                Canvas.Top="30"
+                Width="420"
+                Visibility="{Binding ShowEngineerWidget, Converter={StaticResource BoolToVis}}"
+                Background="#E6202226"
+                BorderBrush="#FF434A54"
+                BorderThickness="1"
+                MouseLeftButtonDown="Widget_MouseLeftButtonDown">
+            <StackPanel Margin="8">
+                <TextBlock Text="ENGINEER PANEL"
+                           FontFamily="Consolas"
+                           FontSize="12"
+                           FontWeight="Bold"
+                           Foreground="#FFF1F1F1" />
+                <TextBlock Margin="0,4,0,0" Text="{Binding EngineerFuel}" FontFamily="Consolas" FontSize="11" Foreground="#FFD3E3F8" />
+                <TextBlock Margin="0,2,0,0" Text="{Binding EngineerPit}" FontFamily="Consolas" FontSize="11" Foreground="#FFD3E3F8" />
+                <TextBlock Margin="0,2,0,0" Text="{Binding EngineerTire}" FontFamily="Consolas" FontSize="11" Foreground="#FFD3E3F8" TextWrapping="Wrap" />
+                <TextBlock Margin="0,2,0,0" Text="{Binding EngineerPace}" FontFamily="Consolas" FontSize="11" Foreground="#FFD3E3F8" TextWrapping="Wrap" />
+                <TextBlock Margin="0,2,0,0" Text="{Binding EngineerTraffic}" FontFamily="Consolas" FontSize="11" Foreground="#FFD3E3F8" TextWrapping="Wrap" />
+                <TextBlock Margin="0,2,0,0" Text="{Binding EngineerPerformance}" FontFamily="Consolas" FontSize="11" Foreground="#FFD3E3F8" TextWrapping="Wrap" />
+                <TextBlock Margin="0,2,0,0" Text="{Binding EngineerStrategy}" FontFamily="Consolas" FontSize="11" Foreground="#FFA9E8AA" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
 
-        <primitives:Thumb Tag="TL"
-                  Width="12"
-                  Height="12"
-                  Margin="0"
-                          HorizontalAlignment="Left"
-                          VerticalAlignment="Top"
-                          Cursor="SizeNWSE"
-                          DragDelta="ResizeThumb_DragDelta" />
-        <primitives:Thumb Tag="TR"
-                  Width="12"
-                  Height="12"
-                  Margin="0"
-                          HorizontalAlignment="Right"
-                          VerticalAlignment="Top"
-                          Cursor="SizeNESW"
-                          DragDelta="ResizeThumb_DragDelta" />
-        <primitives:Thumb Tag="BL"
-                  Width="12"
-                  Height="12"
-                  Margin="0"
-                          HorizontalAlignment="Left"
-                          VerticalAlignment="Bottom"
-                          Cursor="SizeNESW"
-                          DragDelta="ResizeThumb_DragDelta" />
-        <primitives:Thumb Tag="BR"
-                  Width="12"
-                  Height="12"
-                  Margin="0"
-                          HorizontalAlignment="Right"
-                          VerticalAlignment="Bottom"
-                          Cursor="SizeNWSE"
-                          DragDelta="ResizeThumb_DragDelta" />
-    </Grid>
+        <Border Name="SettingsWidget"
+                Canvas.Left="870"
+                Canvas.Top="300"
+                Width="300"
+                Background="#E6262B31"
+                BorderBrush="#FF4A515B"
+                BorderThickness="1"
+                Visibility="{Binding IsSettingsVisible, Converter={StaticResource BoolToVis}}"
+                MouseLeftButtonDown="Widget_MouseLeftButtonDown">
+            <StackPanel Margin="8">
+                <TextBlock Text="WIDGET SETTINGS" FontFamily="Consolas" FontSize="12" FontWeight="Bold" Foreground="#FFF1F1F1" />
+                <CheckBox Margin="0,6,0,0" Content="Show Main Widget" IsChecked="{Binding ShowMainWidget}" Foreground="#FFE1E6EE" />
+                <CheckBox Margin="0,4,0,0" Content="Show Engineer Widget" IsChecked="{Binding ShowEngineerWidget}" Foreground="#FFE1E6EE" />
+                <CheckBox Margin="0,4,0,0" Content="Enable Click-Through" IsChecked="{Binding IsClickThroughEnabled}" Foreground="#FFE1E6EE" />
+                <TextBlock Margin="0,6,0,0"
+                           FontFamily="Consolas"
+                           FontSize="10"
+                           Foreground="#FFB8C0CC"
+                           Text="Drag any panel by clicking and holding it. Disable click-through to interact with controls." 
+                           TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+    </Canvas>
 </Window>

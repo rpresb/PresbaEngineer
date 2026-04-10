@@ -1,120 +1,120 @@
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Controls.Primitives;
-using System.Windows.Media;
-using System.IO;
-using System.Text.Json;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Runtime.InteropServices;
 
 namespace PresbaEngineer.Overlay;
 
 public partial class MainWindow : Window
 {
-    private static readonly string WindowStatePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "PresbaEngineer",
-        "overlay-window.json");
+    private FrameworkElement? _dragElement;
+    private Point _dragStartMouse;
+    private double _dragStartLeft;
+    private double _dragStartTop;
+
+    private const int GwlExStyle = -20;
+    private const int WsExTransparent = 0x20;
 
     public MainWindow()
     {
         InitializeComponent();
-        RestoreWindowPosition();
-        Closing += OnClosing;
-        LocationChanged += OnWindowStateChanged;
-        SizeChanged += OnWindowStateChanged;
+        SetFullscreenBounds();
         var viewModel = new MainViewModel();
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         DataContext = viewModel;
-        IsHitTestVisible = viewModel.IsOverlayVisible;
+        ApplyClickThrough(viewModel.IsClickThroughEnabled);
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.IsOverlayVisible) && sender is MainViewModel vm)
+        if (e.PropertyName == nameof(MainViewModel.IsClickThroughEnabled) && sender is MainViewModel vm)
         {
-            IsHitTestVisible = vm.IsOverlayVisible;
+            ApplyClickThrough(vm.IsClickThroughEnabled);
         }
     }
 
-    private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void SetFullscreenBounds()
     {
-        if (e.ButtonState == MouseButtonState.Pressed && !IsResizeThumbHit(e.OriginalSource as DependencyObject))
-        {
-            DragMove();
-        }
+        Left = SystemParameters.VirtualScreenLeft;
+        Top = SystemParameters.VirtualScreenTop;
+        Width = SystemParameters.VirtualScreenWidth;
+        Height = SystemParameters.VirtualScreenHeight;
     }
 
-    private static bool IsResizeThumbHit(DependencyObject? source)
+    private void ApplyClickThrough(bool enabled)
     {
-        while (source is not null)
-        {
-            if (source is Thumb)
-            {
-                return true;
-            }
-
-            source = VisualTreeHelper.GetParent(source);
-        }
-
-        return false;
-    }
-
-    private void ResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
-    {
-        if (sender is not FrameworkElement thumb || thumb.Tag is not string direction)
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero)
         {
             return;
         }
 
-        var minWidth = Math.Max(MinWidth, 100d);
-        var minHeight = Math.Max(MinHeight, 100d);
-
-        switch (direction)
+        var style = GetWindowLong(hwnd, GwlExStyle);
+        if (enabled)
         {
-            case "L":
-                ResizeLeft(e.HorizontalChange, minWidth);
-                break;
-            case "R":
-                Width = Math.Max(minWidth, Width + e.HorizontalChange);
-                break;
-            case "T":
-                ResizeTop(e.VerticalChange, minHeight);
-                break;
-            case "B":
-                Height = Math.Max(minHeight, Height + e.VerticalChange);
-                break;
-            case "TL":
-                ResizeLeft(e.HorizontalChange, minWidth);
-                ResizeTop(e.VerticalChange, minHeight);
-                break;
-            case "TR":
-                Width = Math.Max(minWidth, Width + e.HorizontalChange);
-                ResizeTop(e.VerticalChange, minHeight);
-                break;
-            case "BL":
-                ResizeLeft(e.HorizontalChange, minWidth);
-                Height = Math.Max(minHeight, Height + e.VerticalChange);
-                break;
-            case "BR":
-                Width = Math.Max(minWidth, Width + e.HorizontalChange);
-                Height = Math.Max(minHeight, Height + e.VerticalChange);
-                break;
+            style |= WsExTransparent;
         }
+        else
+        {
+            style &= ~WsExTransparent;
+        }
+
+        SetWindowLong(hwnd, GwlExStyle, style);
     }
 
-    private void ResizeLeft(double horizontalChange, double minWidth)
+    private void Widget_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        var targetWidth = Math.Max(minWidth, Width - horizontalChange);
-        var appliedChange = Width - targetWidth;
-        Left += appliedChange;
-        Width = targetWidth;
+        if (DataContext is MainViewModel vm && vm.IsClickThroughEnabled)
+        {
+            return;
+        }
+
+        if (sender is not FrameworkElement element)
+        {
+            return;
+        }
+
+        _dragElement = element;
+        _dragStartMouse = e.GetPosition(OverlayCanvas);
+        _dragStartLeft = Canvas.GetLeft(element);
+        _dragStartTop = Canvas.GetTop(element);
+        if (double.IsNaN(_dragStartLeft))
+        {
+            _dragStartLeft = 0;
+        }
+
+        if (double.IsNaN(_dragStartTop))
+        {
+            _dragStartTop = 0;
+        }
+
+        element.CaptureMouse();
+        e.Handled = true;
     }
 
-    private void ResizeTop(double verticalChange, double minHeight)
+    private void OverlayCanvas_MouseMove(object sender, MouseEventArgs e)
     {
-        var targetHeight = Math.Max(minHeight, Height - verticalChange);
-        var appliedChange = Height - targetHeight;
-        Top += appliedChange;
-        Height = targetHeight;
+        if (_dragElement is null || e.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+
+        var current = e.GetPosition(OverlayCanvas);
+        var delta = current - _dragStartMouse;
+        Canvas.SetLeft(_dragElement, _dragStartLeft + delta.X);
+        Canvas.SetTop(_dragElement, _dragStartTop + delta.Y);
+    }
+
+    private void OverlayCanvas_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_dragElement is null)
+        {
+            return;
+        }
+
+        _dragElement.ReleaseMouseCapture();
+        _dragElement = null;
     }
 
     private void ToggleLogButton_Click(object sender, RoutedEventArgs e)
@@ -125,80 +125,22 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ToggleSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel viewModel)
+        {
+            viewModel.ToggleSettingsView();
+        }
+    }
+
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {
         Close();
     }
 
-    private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
-    {
-        SaveWindowState();
-    }
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
-    private void OnWindowStateChanged(object? sender, EventArgs e)
-    {
-        SaveWindowState();
-    }
-
-    private void SaveWindowState()
-    {
-        try
-        {
-            var directory = Path.GetDirectoryName(WindowStatePath);
-            if (!string.IsNullOrWhiteSpace(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            var state = new OverlayWindowState(Left, Top, Width, Height);
-            File.WriteAllText(WindowStatePath, JsonSerializer.Serialize(state));
-        }
-        catch
-        {
-            // Best effort only.
-        }
-    }
-
-    private void RestoreWindowPosition()
-    {
-        try
-        {
-            if (File.Exists(WindowStatePath))
-            {
-                var json = File.ReadAllText(WindowStatePath);
-                var state = JsonSerializer.Deserialize<OverlayWindowState>(json);
-                if (state is not null && IsWithinVirtualScreen(state.Left, state.Top, state.Width, state.Height))
-                {
-                    Left = state.Left;
-                    Top = state.Top;
-                    Width = Math.Max(MinWidth, state.Width);
-                    Height = Math.Max(MinHeight, state.Height);
-                    return;
-                }
-            }
-        }
-        catch
-        {
-            // Fall through to center fallback.
-        }
-
-        var workArea = SystemParameters.WorkArea;
-        Left = workArea.Left + ((workArea.Width - Width) / 2);
-        Top = workArea.Top + ((workArea.Height - Height) / 2);
-    }
-
-    private static bool IsWithinVirtualScreen(double left, double top, double width, double height)
-    {
-        var screenLeft = SystemParameters.VirtualScreenLeft;
-        var screenTop = SystemParameters.VirtualScreenTop;
-        var screenRight = screenLeft + SystemParameters.VirtualScreenWidth;
-        var screenBottom = screenTop + SystemParameters.VirtualScreenHeight;
-
-        return left >= (screenLeft - width)
-            && top >= (screenTop - height)
-            && left <= screenRight
-            && top <= screenBottom;
-    }
-
-    private sealed record OverlayWindowState(double Left, double Top, double Width, double Height);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 }
