@@ -18,7 +18,6 @@
         AllowsTransparency="True"
         Background="Transparent">
     <Window.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <Style TargetType="{x:Type primitives:Thumb}">
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="Background" Value="Transparent" />
@@ -31,7 +30,7 @@
             </Setter>
         </Style>
     </Window.Resources>
-    <Grid Visibility="{Binding IsOverlayVisible, Converter={StaticResource BoolToVis}}">
+    <Grid>
         <Border Margin="5"
                 Padding="5"
                 Background="#E6222529"
@@ -108,13 +107,14 @@
 
                 <Grid Grid.Row="1"
                       Margin="0,3,0,0"
-                                            Height="22"
+                      Height="22"
                       Background="#FF2A2E34">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="120" />
                         <ColumnDefinition Width="120" />
                         <ColumnDefinition Width="100" />
-                                                <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="180" />
+                        <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
                     <Border Margin="1,1,1,1" Background="#FF343941">
@@ -155,24 +155,29 @@
                                    Foreground="#FFE7E7E7"
                                    Text="{Binding LivePedals}" />
                     </Border>
-                </Grid>
 
-                <Border Grid.Row="2"
-                        Margin="0,2,0,0"
-                        Padding="6,3"
-                        Background="#FF343941">
-                    <StackPanel Orientation="Vertical">
-                        <TextBlock FontFamily="Consolas"
+                    <Border Grid.Column="4" Margin="1,1,1,1" Background="#FF343941">
+                        <TextBlock Margin="6,0"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Consolas"
                                    FontSize="11"
                                    Foreground="#FFE7E7E7"
                                    Text="{Binding LiveDriver}" />
-                        <TextBlock Margin="0,1,0,0"
-                                   FontFamily="Consolas"
-                                   FontSize="10"
-                                   Foreground="#FF9FD0FF"
-                                   Text="{Binding LiveRaceObjective}" />
-                    </StackPanel>
                     </Border>
+                </Grid>
+
+                <Border Grid.Row="2"
+                        Margin="0,3,0,0"
+                        Padding="7,3"
+                        Background="#FF2B3138"
+                        BorderBrush="#FF3D444D"
+                        BorderThickness="1">
+                    <TextBlock FontFamily="Consolas"
+                               FontSize="10"
+                               Foreground="#FFBBD7F7"
+                               TextWrapping="Wrap"
+                               Text="{Binding RecommendationContext}" />
+                </Border>
 
                 <Grid Grid.Row="3"
                       Margin="0,4,0,0"

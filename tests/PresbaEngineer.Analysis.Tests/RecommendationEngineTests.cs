@@ -125,6 +125,40 @@ public sealed class RecommendationEngineTests
         }
     }
 
+    [Fact]
+    public void AnalyzeWithContext_WhenEarlyLaps_ClassifiesColdPhase()
+    {
+        var engine = new RecommendationEngine();
+        var laps = new[]
+        {
+            BuildLap(1.2, 1.0, 2.1, 4.0, 0.09, 0.2, lapNumber: 1),
+            BuildLap(1.1, 1.1, 2.0, 4.1, 0.09, 0.2, lapNumber: 2),
+            BuildLap(1.0, 1.0, 2.0, 4.2, 0.09, 0.2, lapNumber: 3)
+        };
+
+        var result = engine.AnalyzeWithContext(laps);
+
+        Assert.Equal(TirePhase.Cold, result.Phase);
+        Assert.Contains("cold", result.ContextLine, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void AnalyzeWithContext_WhenLateLaps_ClassifiesWornPhase()
+    {
+        var engine = new RecommendationEngine();
+        var laps = new[]
+        {
+            BuildLap(2.0, 1.8, 3.8, 5.0, 0.11, 0.4, lapNumber: 18),
+            BuildLap(2.1, 1.9, 3.9, 5.2, 0.11, 0.4, lapNumber: 19),
+            BuildLap(2.2, 1.7, 4.0, 5.4, 0.12, 0.5, lapNumber: 20)
+        };
+
+        var result = engine.AnalyzeWithContext(laps);
+
+        Assert.Equal(TirePhase.Worn, result.Phase);
+        Assert.Contains("worn", result.ContextLine, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static LapSnapshot BuildLap(
         double frontLockups,
         double rearLockups,
@@ -132,10 +166,11 @@ public sealed class RecommendationEngineTests
         double absInterventions,
         double rearSlipRatio,
         double exitOversteer,
-        int absLevel = 4)
+        int absLevel = 4,
+        int lapNumber = 8)
     {
         return new LapSnapshot(
-            1,
+            lapNumber,
             TimeSpan.FromSeconds(118),
             frontLockups,
             rearLockups,

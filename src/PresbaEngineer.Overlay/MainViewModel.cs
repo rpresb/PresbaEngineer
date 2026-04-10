@@ -5,10 +5,12 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using DuckDB.NET.Data;
 using PresbaEngineer.Analysis;
 using PresbaEngineer.Telemetry;
 using System.Windows;
 using rF2SharedMemoryNet;
+using rF2SharedMemoryNet.LMUData.Models;
 using rF2SharedMemoryNet.RF2Data.Enums;
 using rF2SharedMemoryNet.RF2Data.Structs;
 using RF2Telemetry = rF2SharedMemoryNet.RF2Data.Structs.Telemetry;
@@ -27,19 +29,22 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _liveGear = "--";
     private string _livePedals = "THR --% | BRK --%";
     private string _liveDriver = "Driver: --";
-    private string _liveRaceObjective = "P -- | Exp -- | Pass --";
+    private string _recommendationContext = "Context: waiting for completed laps to classify tire phase and stability trend.";
     private string _liveSetup = "Setup: --";
     private string _liveUpdated = "Waiting for live samples...";
+    private DateTime _lastSetupReadUtc = DateTime.MinValue;
     private DateTime _lastPlayerStateLogUtc = DateTime.MinValue;
-    private DateTime _lastElectronicsLogUtc = DateTime.MinValue;
+    private DateTime _lastDuckDbFallbackLogUtc = DateTime.MinValue;
+    private DateTime _lastDuckDbReadFailLogUtc = DateTime.MinValue;
     private DateTime _lastRecommendationRefreshUtc = DateTime.MinValue;
     private DateTime _lastSessionPlayersRefreshUtc = DateTime.MinValue;
     private DateTime _lastLmuStatusCheckUtc = DateTime.MinValue;
     private int _lastRecommendationLapCount = -1;
     private bool _isLmuRunningCached;
-    private bool _isOverlayVisible;
     private CarAdjustments? _latestCurrentAdjustments;
-    private int _lastResolvedPlayerId = -1;
+    private CarAdjustments? _latestDuckDbAdjustments;
+    private int _lastResolvedPlayerId;
+    private readonly SetupDataMode _setupDataMode = GetSetupDataMode();
     private readonly List<LapSnapshot> _laps = [];
     private readonly CancellationTokenSource _cts = new();
     private readonly Dictionary<AdjustmentKind, int> _acknowledgedAtLap = new();
@@ -92,21 +97,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     public string LogToggleText => IsLogVisible ? "Hide Log" : "Show Log";
-
-    public bool IsOverlayVisible
-    {
-        get => _isOverlayVisible;
-        private set
-        {
-            if (_isOverlayVisible == value)
-            {
-                return;
-            }
-
-            _isOverlayVisible = value;
-            OnPropertyChanged();
-        }
-    }
 
     public string LiveSpeed
     {
@@ -183,17 +173,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    public string LiveRaceObjective
+    public string RecommendationContext
     {
-        get => _liveRaceObjective;
+        get => _recommendationContext;
         private set
         {
-            if (_liveRaceObjective == value)
+            if (_recommendationContext == value)
             {
                 return;
             }
 
-            _liveRaceObjective = value;
+            _recommendationContext = value;
             OnPropertyChanged();
         }
     }
@@ -234,6 +224,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         _ = StreamLiveTelemetryAsync();
         _ = StreamRecommendationsAsync();
+        _ = PollDuckDbElectronicsAsync();
     }
 
     private async Task StreamRecommendationsAsync()
@@ -292,7 +283,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private async Task StreamLiveTelemetryAsync()
     {
         RF2MemoryReader? memoryReader = null;
-        LmuDirectMemoryReader? lmuDirectReader = null;
 
         try
         {
@@ -302,13 +292,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 {
                     await Application.Current.Dispatcher.InvokeAsync(() =>
                     {
-                        IsOverlayVisible = false;
                         LiveSpeed = "-- km/h";
                         LiveRpm = "-- rpm";
                         LiveGear = "--";
                         LivePedals = "THR --% | BRK --%";
                         LiveDriver = "Driver: --";
-                        LiveRaceObjective = "P -- | Exp -- | Pass --";
                         LiveSetup = "Setup: --";
                         LiveUpdated = "LMU not running";
                     });
@@ -345,7 +333,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
                     await Application.Current.Dispatcher.InvokeAsync(() =>
                     {
-                        IsOverlayVisible = false;
                         LiveSpeed = "-- km/h";
                         LiveRpm = "-- rpm";
                         LiveGear = "--";
@@ -353,7 +340,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
                         LiveDriver = string.IsNullOrWhiteSpace(expectedPlayer)
                             ? "Driver: waiting for player car"
                             : $"Driver: waiting for {expectedPlayer}";
-                        LiveRaceObjective = "P -- | Exp -- | Pass --";
                         LiveUpdated = playerPresence switch
                         {
                             PlayerPresence.ListedInactive => "Player listed but inactive (garage/pits), waiting for active telemetry",
@@ -376,12 +362,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
                 if (!TryFindTelemetryVehicleById(telemetry.Value, playerScoring.ID, out var playerTelemetry))
                 {
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
-                    {
-                        IsOverlayVisible = false;
-                        LiveRaceObjective = "P -- | Exp -- | Pass --";
-                        LiveUpdated = "Player car telemetry not ready";
-                    });
+                    await Application.Current.Dispatcher.InvokeAsync(() => LiveUpdated = "Player car telemetry not ready");
                     await PublishRecommendationsAsync(_laps, _latestCurrentAdjustments ?? CreateFallbackAdjustments()).ConfigureAwait(false);
                     await Task.Delay(200, _cts.Token).ConfigureAwait(false);
                     continue;
@@ -389,44 +370,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
                 _lastResolvedPlayerId = playerScoring.ID;
 
-                if (!IsPlayerInCar(playerScoring, playerTelemetry))
-                {
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
-                    {
-                        IsOverlayVisible = false;
-                        LiveDriver = BuildDriverLabel(
-                            DecodeText(playerScoring.DriverName),
-                            playerScoring.ID,
-                            DecodeText(playerScoring.VehicleName),
-                            DecodeText(playerScoring.VehicleClass));
-                        if (usedHeuristicFallback)
-                        {
-                            LiveDriver += " (activity match)";
-                        }
-
-                        LiveRaceObjective = BuildRaceObjectiveLabel(scoring.Value, playerScoring);
-                        LiveUpdated = "Player not in car yet";
-                    });
-
-                    await PublishRecommendationsAsync(_laps, _latestCurrentAdjustments ?? CreateFallbackAdjustments()).ConfigureAwait(false);
-                    await Task.Delay(200, _cts.Token).ConfigureAwait(false);
-                    continue;
-                }
-
                 var speedKph = VectorMagnitude(playerTelemetry.LocalVelocity) * 3.6;
                 var rpm = Math.Max(0, playerTelemetry.EngineRPM);
                 var gear = playerTelemetry.Gear;
                 var throttle = NormalizePedalPercent(playerTelemetry.FilteredThrottle);
                 var brake = NormalizePedalPercent(playerTelemetry.FilteredBrake);
-                lmuDirectReader ??= OpenLmuDirectReader();
-                var electronicsData = lmuDirectReader?.ReadPlayerElectronics();
-                LogElectronicsData(electronicsData);
-                var sharedFallbackAdjustments = BuildAdjustmentsFromLmu(playerTelemetry, electronicsData);
+                var sharedFallbackAdjustments = BuildAdjustmentsFromSharedMemory(playerTelemetry, SafeReadElectronics(memoryReader));
 
                 // Push high-frequency live motion updates first so UI feels real-time.
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
-                    IsOverlayVisible = true;
                     LiveSpeed = $"{speedKph:0} km/h";
                     LiveRpm = $"{rpm:0} rpm";
                     LiveGear = gear < 0 ? "R" : gear == 0 ? "N" : gear.ToString();
@@ -440,24 +393,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
                     {
                         LiveDriver += " (activity match)";
                     }
-                    LiveRaceObjective = BuildRaceObjectiveLabel(scoring.Value, playerScoring);
                     LiveUpdated = $"Live sample: {DateTime.Now:HH:mm:ss}";
                 });
 
                 var previousAdjustments = _latestCurrentAdjustments;
-                var activeAdjustments = sharedFallbackAdjustments;
+
+                // BB always from shared memory (works). TC/ABS/EngineMap from DuckDB
+                // poller when available, otherwise keep last valid cached value.
+                var electronicsSource = _latestDuckDbAdjustments ?? previousAdjustments;
+                var activeAdjustments = MergeSharedBbWithElectronics(sharedFallbackAdjustments, electronicsSource);
+                var activeSource = _latestDuckDbAdjustments is not null ? "shared+duckdb" : "shared+cached";
 
                 _latestCurrentAdjustments = activeAdjustments;
                 var setupUpdated = previousAdjustments is null || !AreAdjustmentsEquivalent(previousAdjustments, activeAdjustments);
 
-                if (setupUpdated && previousAdjustments is not null)
-                {
-                    AcknowledgeChangedSettings(previousAdjustments, activeAdjustments);
-                }
-
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
-                    LiveSetup = BuildSetupLabel(activeAdjustments) + (electronicsData is not null ? " (LMU direct)" : " (BB only)");
+                    LiveSetup = BuildSetupLabel(activeAdjustments) + $" ({activeSource})";
                 });
 
 
@@ -483,8 +435,47 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
         finally
         {
-            lmuDirectReader?.Dispose();
             memoryReader?.Dispose();
+        }
+    }
+
+    private async Task PollDuckDbElectronicsAsync()
+    {
+        try
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                if (!IsLmuRunningCached())
+                {
+                    await Task.Delay(1000, _cts.Token).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (TryReadLatestDuckDbAdjustments(out var duckDbAdjustments))
+                {
+                    var previousDuckDb = _latestDuckDbAdjustments;
+                    _latestDuckDbAdjustments = duckDbAdjustments;
+                    _lastSetupReadUtc = DateTime.UtcNow;
+
+                    if (previousDuckDb is null || !AreAdjustmentsEquivalent(previousDuckDb, duckDbAdjustments))
+                    {
+                        PresbaLogger.Info("Overlay", $"DuckDB electronics updated: TC={duckDbAdjustments.TractionControlLevel} TCS={duckDbAdjustments.TractionControlSlipAngle:0} TCP={duckDbAdjustments.TractionControlPowerCut:0} ABS={duckDbAdjustments.AbsLevel} EM={duckDbAdjustments.EngineMap}");
+
+                        // Merge with current BB from shared memory.
+                        var currentBb = _latestCurrentAdjustments?.BrakeBiasPercent ?? 55.0;
+                        var merged = new CarAdjustments(currentBb, duckDbAdjustments.TractionControlLevel, duckDbAdjustments.AbsLevel, duckDbAdjustments.EngineMap, duckDbAdjustments.TractionControlSlipAngle, duckDbAdjustments.TractionControlPowerCut);
+                        _latestCurrentAdjustments = merged;
+                        await PublishRecommendationsAsync(_laps, merged).ConfigureAwait(false);
+                    }
+                }
+
+                // Poll every 500ms — fast enough for setup changes, light on I/O.
+                await Task.Delay(500, _cts.Token).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            // Best effort electronics polling.
         }
     }
 
@@ -499,43 +490,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
 
         return $"Driver: {name} | Car ID {carId} | {vehicleClass.Trim()} {vehicle}";
-    }
-
-    private static string BuildRaceObjectiveLabel(Scoring scoring, VehicleScoring player)
-    {
-        if (player.ID < 0)
-        {
-            return "P -- | Exp -- | Pass --";
-        }
-
-        var expectedFinish = player.ID <= 0 ? 1 : player.ID;
-        var currentPlace = player.Place > 0 ? player.Place.ToString() : "--";
-        var passText = "none";
-
-        if (player.Place > 0)
-        {
-            var positionsToPass = scoring.Vehicles
-                .Where(IsScoringVehicleCandidate)
-                .Where(vehicle =>
-                    vehicle.ID > player.ID
-                    && vehicle.Place > 0
-                    && vehicle.Place < player.Place)
-                .Select(vehicle => (int)vehicle.Place)
-                .Distinct()
-                .OrderByDescending(place => place)
-                .ToArray();
-
-            if (positionsToPass.Length > 0)
-            {
-                passText = string.Join(", ", positionsToPass.Select(place => $"P{place}"));
-            }
-            else if (player.Place > expectedFinish)
-            {
-                passText = "higher IDs not ahead";
-            }
-        }
-
-        return $"P {currentPlace} | Exp {expectedFinish} | Pass {passText}";
     }
 
     private static string DecodeText(object rawText)
@@ -561,29 +515,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
             .Where(IsScoringVehicleCandidate)
             .ToArray();
 
-        if (stickyPlayerId > 0)
+        if (stickyPlayerId >= 0)
         {
             var sticky = vehicles.FirstOrDefault(vehicle => vehicle.ID == stickyPlayerId);
             if (IsScoringVehicleCandidate(sticky) && TelemetryActivityScore(sticky.ID, telemetry) > 0.02)
             {
                 return (sticky, false);
-            }
-        }
-
-        var playerName = DecodeText(scoring.ScoringInfo.PlayerName);
-        if (!string.IsNullOrWhiteSpace(playerName))
-        {
-            var normalizedPlayerName = NormalizeName(playerName);
-
-            // Name is the strongest identity signal across session transitions.
-            var byExactName = SelectMostActive(
-                vehicles.Where(vehicle =>
-                    string.Equals(NormalizeName(DecodeText(vehicle.DriverName)), normalizedPlayerName, StringComparison.Ordinal)),
-                telemetry);
-
-            if (IsScoringVehicleCandidate(byExactName))
-            {
-                return (byExactName, false);
             }
         }
 
@@ -596,6 +533,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return (byControl, false);
         }
 
+        var playerName = DecodeText(scoring.ScoringInfo.PlayerName);
         if (!string.IsNullOrWhiteSpace(playerName))
         {
             var normalizedPlayerName = NormalizeName(playerName);
@@ -843,20 +781,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         return Math.Clamp(normalized, 0, 100);
     }
 
-    private static bool IsPlayerInCar(VehicleScoring scoring, VehicleTelemetry telemetry)
-    {
-        var control = (ControlEntity)scoring.Control;
-        var isPlayerOwned = scoring.IsPlayer != 0 || control == ControlEntity.Player;
-
-        // Treat explicit non-player controllers as not in-car.
-        if (control == ControlEntity.AI || control == ControlEntity.Replay || control == ControlEntity.Nobody)
-        {
-            return false;
-        }
-
-        return isPlayerOwned;
-    }
-
     private static bool IsLmuRunning()
     {
         try
@@ -914,11 +838,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         var currentLapCount = lapsForAnalysis.Count;
         var actionableByKind = new Dictionary<AdjustmentKind, AdjustmentRecommendation>();
+        var contextLine = "Context: waiting for completed laps to classify tire phase and stability trend.";
         if (lapsForAnalysis.Count > 0)
         {
             var engine = new RecommendationEngine();
-            var analyzed = engine.Analyze(lapsForAnalysis);
-            var actionable = analyzed
+            var analyzedResult = engine.AnalyzeWithContext(lapsForAnalysis);
+            contextLine = analyzedResult.ContextLine;
+            var actionable = analyzedResult.Recommendations
                 .Where(recommendation => recommendation.Direction != AdjustmentDirection.Hold)
                 .OrderByDescending(recommendation => recommendation.Confidence)
                 .ThenByDescending(recommendation => recommendation.Step);
@@ -949,6 +875,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         await Application.Current.Dispatcher.InvokeAsync(() =>
         {
+            RecommendationContext = contextLine;
             Recommendations.Clear();
             foreach (var card in cards)
             {
@@ -1064,19 +991,50 @@ public sealed class MainViewModel : INotifyPropertyChanged
         };
     }
 
-    private static CarAdjustments BuildAdjustmentsFromLmu(VehicleTelemetry playerTelemetry, LmuElectronicsData? electronics)
+    private bool TryReadLatestDuckDbAdjustments(out CarAdjustments adjustments)
+    {
+        adjustments = default!;
+
+        foreach (var duckDbFile in LmuTelemetryPathResolver.GetDuckDbFilesOrdered())
+        {
+            try
+            {
+                using var connection = new DuckDBConnection($"Data Source={duckDbFile};access_mode=read_only;");
+                connection.Open();
+
+                var brakeBias = NormalizeBrakeBias(ReadLatestNumeric(connection, "Brake Bias Rear") ?? 55.0);
+                var tcLevel = NormalizeLevel(ReadLatestNumeric(connection, "TCLevel") ?? 8, 11);
+                var tcSlip = NormalizeLevel(ReadLatestNumericAny(connection, "TCSlipAngle", "TCSlip", "TC2Level") ?? 8, 11);
+                var tcPowerCut = NormalizeLevel(ReadLatestNumericAny(connection, "TCCut", "TCPowerCut", "TC2Level") ?? 8, 11);
+                var absLevel = NormalizeLevel(ReadLatestNumeric(connection, "ABSLevel") ?? 4, 9);
+                var engineMap = NormalizeLevel(ReadLatestNumeric(connection, "FuelMixtureMap") ?? 3, 12);
+
+                adjustments = new CarAdjustments(brakeBias, tcLevel, absLevel, engineMap, tcSlip, tcPowerCut);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // Try older telemetry files when newest session file is still locked.
+                if (DateTime.UtcNow - _lastDuckDbReadFailLogUtc > TimeSpan.FromSeconds(5))
+                {
+                    PresbaLogger.Warn("Overlay", $"DuckDB setup read failed for '{Path.GetFileName(duckDbFile)}': {ex.Message}");
+                    _lastDuckDbReadFailLogUtc = DateTime.UtcNow;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static CarAdjustments BuildAdjustmentsFromSharedMemory(VehicleTelemetry playerTelemetry, Electronics electronics)
     {
         var rearBrakeBias = NormalizeBrakeBias(Convert.ToDouble(playerTelemetry.RearBrakeBias));
-        if (electronics is null)
-            return new CarAdjustments(rearBrakeBias, 0, 0, 0, 0, 0);
-
-        return new CarAdjustments(
-            rearBrakeBias,
-            electronics.TC,
-            electronics.ABS,
-            electronics.MotorMap,
-            electronics.TCSlip,
-            electronics.TCCut);
+        var tcLevel = NormalizeLevel(ToDouble(electronics.TractionControl), 11);
+        var tcSlip = NormalizeLevel(ToDouble(electronics.TractionControlSlip), 11);
+        var tcPowerCut = NormalizeLevel(ToDouble(electronics.TractionControlCut), 11);
+        var absLevel = NormalizeLevel(ToDouble(electronics.AntiLockBrakes), 9);
+        var engineMap = NormalizeLevel(ToDouble(electronics.EngineMap), 12);
+        return new CarAdjustments(rearBrakeBias, tcLevel, absLevel, engineMap, tcSlip, tcPowerCut);
     }
 
     private static CarAdjustments CreateFallbackAdjustments()
@@ -1084,24 +1042,32 @@ public sealed class MainViewModel : INotifyPropertyChanged
         return new CarAdjustments(55.0, 8, 9, 3, 8, 8);
     }
 
-    private void AcknowledgeChangedSettings(CarAdjustments previous, CarAdjustments current)
+    private static bool IsLikelyUninitializedElectronics(CarAdjustments adjustments)
     {
-        var lapCount = _laps.Count;
+        return adjustments.TractionControlLevel == 0
+            && adjustments.TractionControlSlipAngle == 0
+            && adjustments.TractionControlPowerCut == 0
+            && adjustments.AbsLevel == 0
+            && adjustments.EngineMap == 0
+            && adjustments.BrakeBiasPercent > 40;
+    }
 
-        if (previous.TractionControlLevel != current.TractionControlLevel)
-            _acknowledgedAtLap[AdjustmentKind.TractionControl] = lapCount;
+    /// <summary>
+    /// BB always from shared memory (playerTelemetry.RearBrakeBias works).
+    /// TC/ABS/EngineMap from the electronics source (DuckDB poller or last cached).
+    /// Shared memory electronics are always 0 in LMU so we never use them for TC fields.
+    /// </summary>
+    private static CarAdjustments MergeSharedBbWithElectronics(CarAdjustments shared, CarAdjustments? electronics)
+    {
+        var fallback = electronics ?? CreateFallbackAdjustments();
 
-        if (Math.Abs(previous.TractionControlSlipAngle - current.TractionControlSlipAngle) >= 0.05)
-            _acknowledgedAtLap[AdjustmentKind.TractionControlSlipAngle] = lapCount;
-
-        if (Math.Abs(previous.TractionControlPowerCut - current.TractionControlPowerCut) >= 0.05)
-            _acknowledgedAtLap[AdjustmentKind.TractionControlPowerCut] = lapCount;
-
-        if (Math.Abs(previous.BrakeBiasPercent - current.BrakeBiasPercent) >= 0.05)
-            _acknowledgedAtLap[AdjustmentKind.BrakeBias] = lapCount;
-
-        if (previous.AbsLevel != current.AbsLevel)
-            _acknowledgedAtLap[AdjustmentKind.Abs] = lapCount;
+        return new CarAdjustments(
+            shared.BrakeBiasPercent,  // BB always from shared memory
+            fallback.TractionControlLevel,
+            fallback.AbsLevel,
+            fallback.EngineMap,
+            fallback.TractionControlSlipAngle,
+            fallback.TractionControlPowerCut);
     }
 
     private static bool AreAdjustmentsEquivalent(CarAdjustments left, CarAdjustments right)
@@ -1114,33 +1080,106 @@ public sealed class MainViewModel : INotifyPropertyChanged
             && Math.Abs(left.TractionControlPowerCut - right.TractionControlPowerCut) < 0.05;
     }
 
-    private static LmuDirectMemoryReader? OpenLmuDirectReader()
+    private static SetupDataMode GetSetupDataMode()
     {
-        var reader = new LmuDirectMemoryReader();
-        if (reader.TryOpen())
+        var raw = Environment.GetEnvironmentVariable("PRESBA_SETUP_SOURCE");
+        if (string.Equals(raw, "duckdb", StringComparison.OrdinalIgnoreCase))
         {
-            PresbaLogger.Info("Overlay", "Opened LMU_Data shared memory for direct electronics reading");
-            return reader;
+            return SetupDataMode.DuckDb;
         }
-        reader.Dispose();
+
+        if (string.Equals(raw, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            return SetupDataMode.Auto;
+        }
+
+        // Default to shared memory for lowest latency.
+        return SetupDataMode.SharedMemory;
+    }
+
+    private static Electronics SafeReadElectronics(RF2MemoryReader memoryReader)
+    {
+        try
+        {
+            return memoryReader.GetLMUElectronics();
+        }
+        catch
+        {
+            return new Electronics();
+        }
+    }
+
+    private static double? ReadLatestNumericAny(DuckDBConnection connection, params string[] tableNames)
+    {
+        foreach (var tableName in tableNames)
+        {
+            var value = ReadLatestNumeric(connection, tableName);
+            if (value.HasValue)
+            {
+                return value;
+            }
+        }
+
         return null;
     }
 
-    private void LogElectronicsData(LmuElectronicsData? data)
+    private static double? ReadLatestNumeric(DuckDBConnection connection, string tableName)
     {
-        if (DateTime.UtcNow - _lastElectronicsLogUtc < TimeSpan.FromSeconds(2))
-            return;
-
-        _lastElectronicsLogUtc = DateTime.UtcNow;
-
-        if (data is null)
+        if (!TableExists(connection, tableName))
         {
-            PresbaLogger.Warn("Overlay", "LMU direct electronics: unavailable");
-            return;
+            return null;
         }
 
-        PresbaLogger.Info("Overlay",
-            $"LMU direct: ID={data.VehicleId} Gear={data.Gear} RPM={data.EngineRpm:0} BB={data.RearBrakeBias:0.000} TC={data.TC}/{data.TCMax} TCS={data.TCSlip}/{data.TCSlipMax} TCP={data.TCCut}/{data.TCCutMax} ABS={data.ABS}/{data.ABSMax} EM={data.MotorMap}/{data.MotorMapMax}");
+        using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT value FROM {QuoteIdentifier(tableName)} ORDER BY ts DESC LIMIT 1";
+        var result = command.ExecuteScalar();
+        return result is null or DBNull ? null : Convert.ToDouble(result);
+    }
+
+    private static bool TableExists(DuckDBConnection connection, string tableName)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+            SELECT COUNT(*)
+            FROM information_schema.tables
+            WHERE table_schema = 'main' AND table_name = $tableName;";
+        command.Parameters.Add(new DuckDBParameter("tableName", tableName));
+        return Convert.ToInt32(command.ExecuteScalar()) > 0;
+    }
+
+    private static string QuoteIdentifier(string tableName)
+    {
+        return $"\"{tableName.Replace("\"", "\"\"")}\"";
+    }
+
+    private static int NormalizeLevel(double raw, int max)
+    {
+        if (!double.IsFinite(raw) || raw < 0)
+        {
+            return 0;
+        }
+
+        if (raw <= 1.0)
+        {
+            raw *= max;
+        }
+
+        if (raw > 1000)
+        {
+            return 0;
+        }
+
+        return (int)Math.Clamp(Math.Round(raw), 0, max);
+    }
+
+    private static double ToDouble(object? value)
+    {
+        if (value is null)
+        {
+            return 0;
+        }
+
+        return Convert.ToDouble(value);
     }
 
     private static double NormalizeBrakeBias(double raw)
@@ -1254,4 +1293,11 @@ public enum PlayerPresence
     Active,
     ListedInactive,
     NotListed
+}
+
+public enum SetupDataMode
+{
+    SharedMemory,
+    DuckDb,
+    Auto
 }
