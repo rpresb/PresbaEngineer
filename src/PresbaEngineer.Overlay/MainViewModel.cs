@@ -29,6 +29,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _liveGear = "--";
     private string _livePedals = "THR --% | BRK --%";
     private string _liveDriver = "Driver: --";
+    private string _liveRaceObjective = "Expected: -- | Pass: --";
     private string _recommendationContext = "Context: waiting for completed laps to classify tire phase and stability trend.";
     private string _liveSetup = "Setup: --";
     private string _liveUpdated = "Waiting for live samples...";
@@ -40,8 +41,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _engineerPerformance = "Performance: --";
     private string _engineerStrategy = "Strategy: --";
     private bool _isSettingsVisible;
-    private bool _showMainWidget = true;
-    private bool _showEngineerWidget = true;
+    private bool _showGeneralWidget = true;
+    private bool _showElectronicsWidget = true;
+    private bool _showPitWidget = true;
+    private bool _showPaceWidget = true;
+    private bool _showTrafficWidget = true;
+    private bool _showPerformanceWidget = true;
     private bool _isClickThroughEnabled;
     private DateTime _lastSetupReadUtc = DateTime.MinValue;
     private DateTime _lastPlayerStateLogUtc = DateTime.MinValue;
@@ -184,6 +189,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
             }
 
             _liveDriver = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string LiveRaceObjective
+    {
+        get => _liveRaceObjective;
+        private set
+        {
+            if (_liveRaceObjective == value)
+            {
+                return;
+            }
+
+            _liveRaceObjective = value;
             OnPropertyChanged();
         }
     }
@@ -353,32 +373,92 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    public bool ShowMainWidget
+    public bool ShowGeneralWidget
     {
-        get => _showMainWidget;
+        get => _showGeneralWidget;
         set
         {
-            if (_showMainWidget == value)
+            if (_showGeneralWidget == value)
             {
                 return;
             }
 
-            _showMainWidget = value;
+            _showGeneralWidget = value;
             OnPropertyChanged();
         }
     }
 
-    public bool ShowEngineerWidget
+    public bool ShowElectronicsWidget
     {
-        get => _showEngineerWidget;
+        get => _showElectronicsWidget;
         set
         {
-            if (_showEngineerWidget == value)
+            if (_showElectronicsWidget == value)
             {
                 return;
             }
 
-            _showEngineerWidget = value;
+            _showElectronicsWidget = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ShowPitWidget
+    {
+        get => _showPitWidget;
+        set
+        {
+            if (_showPitWidget == value)
+            {
+                return;
+            }
+
+            _showPitWidget = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ShowPaceWidget
+    {
+        get => _showPaceWidget;
+        set
+        {
+            if (_showPaceWidget == value)
+            {
+                return;
+            }
+
+            _showPaceWidget = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ShowTrafficWidget
+    {
+        get => _showTrafficWidget;
+        set
+        {
+            if (_showTrafficWidget == value)
+            {
+                return;
+            }
+
+            _showTrafficWidget = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ShowPerformanceWidget
+    {
+        get => _showPerformanceWidget;
+        set
+        {
+            if (_showPerformanceWidget == value)
+            {
+                return;
+            }
+
+            _showPerformanceWidget = value;
             OnPropertyChanged();
         }
     }

@@ -17,6 +17,3 @@ _temp_reflect/
 # Logs and caches
 *.log
 *.tmp
-
-# Release artifacts
-artifacts/**/overlay-win-x64/
