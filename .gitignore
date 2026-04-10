@@ -19,6 +19,4 @@ _temp_reflect/
 *.tmp
 
 # Release artifacts
-artifacts/**/*.zip
 artifacts/**/overlay-win-x64/
-#
